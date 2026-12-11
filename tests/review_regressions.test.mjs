@@ -6,6 +6,7 @@ import path from 'node:path';
 import { handleGetNodeArchive, handleGetNodeLatest, handleGetNodeArchives, registerApiRoutes } from '../src/api/routes.ts';
 import { saveRawArchive, saveDailyReport, listDailyDates, getDailyReport, getFleetOverview, getNodeDir } from '../src/storage/archive-store.ts';
 import { normalizeRawIpqa } from '../src/ipqa/archive-normalize.ts';
+import { compareDailyReports } from '../src/ipqa/archive-diff.ts';
 import { pairDailyReports } from '../src/ipqa/archive-pair.ts';
 import { rebuildNodeDailyReports, syncIpqaArchives } from '../src/ipqa/archive-sync.ts';
 
@@ -40,6 +41,25 @@ test('pairing keeps negative, limited and DNS meanings and the selected protocol
   const summary = pairDailyReports([v4], [v6], 'n')[0].summary;
   assert.equal(summary.mediaSummary.Netflix.state, 'dns');
   assert.equal(summary.mediaSummary.Netflix.region, 'US');
+});
+
+test('Reddit limited status (受约束 / Limited) classifies as limited in pairing and diff alerts', () => {
+  const day1v4 = normalizeRawIpqa({ Media: { Reddit: { Status: '解锁', Region: 'US', Type: '原生' } } }, 'v4', '2026-12-09_040000.json');
+  const day2v4 = normalizeRawIpqa({ Media: { Reddit: { Status: '受约束', Region: 'US', Type: '原生' } } }, 'v4', '2026-12-10_040000.json');
+  const day2v6 = normalizeRawIpqa({ Media: { Reddit: { Status: '屏蔽' } } }, 'v6', '2026-12-10_040000.json');
+  const day3v4 = normalizeRawIpqa({ Media: { Reddit: { Status: '屏蔽' } } }, 'v4', '2026-12-11_040000.json');
+  const day4v4 = normalizeRawIpqa({ Media: { Reddit: { Status: 'Limited', Region: 'US', Type: 'Native' } } }, 'v4', '2026-12-12_040000.json');
+  const [p4, p3, p2, p1] = pairDailyReports([day1v4, day2v4, day3v4, day4v4], [day2v6], 'n');
+  assert.equal(p2.summary.mediaSummary.Reddit.state, 'limited');
+  assert.equal(p2.summary.mediaSummary.Reddit.unlocked, true);
+  assert.equal(p2.summary.mediaSummary.Reddit.region, 'US');
+  assert.equal(p4.summary.mediaSummary.Reddit.state, 'limited');
+  const downgradeToLimited = compareDailyReports(p1, p2).find(c => c.field === 'media.Reddit.status');
+  assert.equal(downgradeToLimited?.severity, 'CRITICAL');
+  const downgradeToBlocked = compareDailyReports(p2, p3).find(c => c.field === 'media.Reddit.status');
+  assert.equal(downgradeToBlocked?.severity, 'CRITICAL');
+  const recoverToLimited = compareDailyReports(p3, p4).find(c => c.field === 'media.Reddit.status');
+  assert.equal(recoverToLimited?.severity, 'INFO');
 });
 
 test('mtime survives remote pruning and old derived dates are removed', () => isolated(() => {
