@@ -64,8 +64,9 @@ jobs:
         if: steps.release.outputs.tag != '' || github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
+          name: ipqa-alert-report
           path: ipqa-alert-report.zip
-          archive: false
+          compression-level: 0
           if-no-files-found: error
           retention-days: 7
 
@@ -81,10 +82,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: ipqa-alert-report.zip
+          name: ipqa-alert-report
           path: release
       - name: Create or verify release tag
         env:
+          GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ needs.verify.outputs.release_tag }}
         run: |
           tag_ref="refs/tags/$RELEASE_TAG"
@@ -92,8 +94,15 @@ jobs:
           tag_sha=$(awk -v ref="$tag_ref" '$2 == ref {sha=$1} $2 == ref "^{}" {peeled=$1} END {print (peeled ? peeled : sha)}' <<< "$tags")
           if [[ -n "$tag_sha" ]]; then
             if [[ "$tag_sha" != "$GITHUB_SHA" ]]; then
-              echo "Tag $RELEASE_TAG already targets $tag_sha, expected $GITHUB_SHA" >&2
-              exit 1
+              if gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG" >/dev/null 2>&1; then
+                echo "Tag $RELEASE_TAG already targets $tag_sha with an existing release, expected $GITHUB_SHA" >&2
+                exit 1
+              fi
+              echo "Updating unreleased tag $RELEASE_TAG from $tag_sha to $GITHUB_SHA"
+              git -c user.name='github-actions[bot]' \
+                -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+                tag -fa "$RELEASE_TAG" "$GITHUB_SHA" -m "Release $RELEASE_TAG"
+              git push --force origin "$tag_ref"
             fi
           else
             git -c user.name='github-actions[bot]' \
