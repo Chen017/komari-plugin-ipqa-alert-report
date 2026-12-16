@@ -2,7 +2,6 @@ import type {
   IpqaAlert,
   KomariNode,
   NodeCollectionResult,
-  NodeCollectionStatus,
   PluginConfig,
   TaskExecResult,
 } from './types.ts';
@@ -33,7 +32,7 @@ interface SemanticNodeSource {
  * 2. Fetches remote alerts.log across nodes in parallel (best-effort supplemental).
  * 3. Merges semantic changes with supplemental legacy alerts.
  * 4. Deduplicates overlapping events.
- * 5. Applies unified severity and initial archive filtering.
+ * 5. Applies unified severity, custom rules, ordering, and initial archive filtering.
  */
 export async function collectDailyNodeResults(
   params: CollectDailyNodeResultsParams
@@ -123,7 +122,12 @@ export async function collectDailyNodeResults(
         );
       }
       const legacyAlerts = legacy.status === 'OK' ? legacy.alerts : [];
-      const mergeRes = mergeAlerts(node.uuid, semantic.alerts, legacyAlerts);
+      const mergeRes = mergeAlerts(
+        node.uuid,
+        semantic.alerts,
+        legacyAlerts,
+        config.severity_rules
+      );
       const filterRes = filterAlerts(mergeRes.merged, config);
 
       console.log(
@@ -156,7 +160,7 @@ export async function collectDailyNodeResults(
       continue;
     }
 
-    const mergeRes = mergeAlerts(node.uuid, [], legacy.alerts);
+    const mergeRes = mergeAlerts(node.uuid, [], legacy.alerts, config.severity_rules);
     const filterRes = filterAlerts(mergeRes.merged, config);
 
     console.log(

@@ -43,6 +43,10 @@ export function semanticChangesToAlerts(
       raw: `${timestamp}|${change.severity}|${change.description}|${change.ipVersion}`,
       source: 'archive_diff',
       dedupeKey,
+      changeCategory: change.category,
+      changeField: change.field,
+      beforeValue: change.before,
+      afterValue: change.after,
     });
   }
 
