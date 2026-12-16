@@ -1,4 +1,8 @@
 import type { PluginConfig, Severity } from './types.ts';
+import {
+  loadSeverityRules,
+  normalizeSeverityRules,
+} from './severity-rules.ts';
 
 export const DEFAULT_CONFIG: PluginConfig = {
   enabled: true,
@@ -67,6 +71,11 @@ export async function loadConfig(server: {
     console.error('[IPQA] Failed to read plugin config, using defaults', err);
   }
 
+  const severity_rules =
+    raw.severity_rules !== undefined && raw.severity_rules !== null
+      ? normalizeSeverityRules(raw.severity_rules)
+      : loadSeverityRules();
+
   return {
     enabled: raw.enabled !== undefined ? Boolean(raw.enabled) : DEFAULT_CONFIG.enabled,
     all_nodes: raw.all_nodes !== undefined ? Boolean(raw.all_nodes) : DEFAULT_CONFIG.all_nodes,
@@ -85,5 +94,6 @@ export async function loadConfig(server: {
       raw.sync_archives !== undefined
         ? Boolean(raw.sync_archives)
         : DEFAULT_CONFIG.sync_archives,
+    severity_rules,
   };
 }

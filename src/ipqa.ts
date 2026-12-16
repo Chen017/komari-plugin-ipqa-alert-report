@@ -7,6 +7,12 @@ import type {
   Severity,
   TaskExecResult,
 } from './types.ts';
+import {
+  isDefaultSeverityRules,
+  normalizeSeverityRules,
+  resolveAlertRule,
+  type SeverityRulesConfig,
+} from './severity-rules.ts';
 
 export const SEVERITY_RANKS: Record<string, number> = {
   CRITICAL: 3,
@@ -288,15 +294,22 @@ export interface MergeAlertsResult {
 /**
  * Merges primary semantic diff alerts with supplemental legacy alerts.
  * Semantic diffs take priority; overlapping legacy lines are suppressed.
+ * When custom severity rules are active, legacy alerts.log severity never
+ * overrides the plugin's configured severity rules.
  */
 export function mergeAlerts(
   _nodeUuid: string,
   semanticAlerts: IpqaAlert[],
-  rawLegacyAlerts: IpqaAlert[]
+  rawLegacyAlerts: IpqaAlert[],
+  severityRules?: SeverityRulesConfig
 ): MergeAlertsResult {
   const semanticCount = semanticAlerts.length;
   const legacyRawCount = rawLegacyAlerts.length;
   let deduplicatedCount = 0;
+
+  const customRulesActive = Boolean(
+    severityRules && !isDefaultSeverityRules(normalizeSeverityRules(severityRules))
+  );
 
   // Deduplicate semantic alerts by dedupeKey or raw
   const seenSemantic = new Set<string>();
@@ -353,8 +366,10 @@ export function mergeAlerts(
     );
 
     if (isOverlapped) {
-      const primary = cleanSemanticAlerts.find(a => getCrossSourceOverlapKey(a) === overlapKey);
-      if (primary && getSeverityRank(la.level) > getSeverityRank(primary.level)) primary.level = la.level;
+      if (!customRulesActive) {
+        const primary = cleanSemanticAlerts.find(a => getCrossSourceOverlapKey(a) === overlapKey);
+        if (primary && getSeverityRank(la.level) > getSeverityRank(primary.level)) primary.level = la.level;
+      }
       deduplicatedCount++;
     } else {
       keptLegacyAlerts.push(la);
@@ -375,19 +390,27 @@ export interface FilterAlertsResult {
   kept: number;
   below_severity: number;
   ignored_initial: number;
+  ignored_by_rule?: number;
 }
 
 /**
- * Unified severity and initial archive filtering helper.
+ * Unified severity, custom rule mapping, ordering, and initial archive filtering helper.
  */
 export function filterAlerts(
   alerts: IpqaAlert[],
   config: PluginConfig
 ): FilterAlertsResult {
   const minRank = getSeverityRank(config.min_severity);
+  const rules = config.severity_rules
+    ? normalizeSeverityRules(config.severity_rules)
+    : null;
+  const customRulesActive = Boolean(rules && !isDefaultSeverityRules(rules));
+
   let below_severity = 0;
   let ignored_initial = 0;
-  const result: IpqaAlert[] = [];
+  let ignored_by_rule = 0;
+
+  const entries: Array<{ alert: IpqaAlert; order: number }> = [];
 
   for (const alert of alerts) {
     if (
@@ -398,26 +421,51 @@ export function filterAlerts(
       continue;
     }
 
-    if (getSeverityRank(alert.level) < minRank) {
+    let effectiveAlert = alert;
+    let order = Number.MAX_SAFE_INTEGER;
+
+    if (customRulesActive && rules) {
+      const resolved = resolveAlertRule(alert, rules);
+      if (resolved.severity === 'IGNORE') {
+        ignored_by_rule++;
+        continue;
+      }
+      order = resolved.order;
+      effectiveAlert =
+        alert.level === resolved.severity && alert.ruleId === resolved.matchedRuleId
+          ? alert
+          : {
+              ...alert,
+              level: resolved.severity as Severity,
+              ruleId: resolved.matchedRuleId,
+            };
+    }
+
+    if (getSeverityRank(effectiveAlert.level) < minRank) {
       below_severity++;
       continue;
     }
 
-    result.push(alert);
+    entries.push({ alert: effectiveAlert, order });
   }
 
-  // Sort by severity rank descending (CRITICAL -> WARNING -> INFO), then timestamp ascending
-  result.sort((a, b) => {
-    const rankDiff = getSeverityRank(b.level) - getSeverityRank(a.level);
+  // Sort by severity rank descending (CRITICAL -> WARNING -> INFO),
+  // then custom rule order ascending (when customized), then timestamp ascending
+  entries.sort((a, b) => {
+    const rankDiff = getSeverityRank(b.alert.level) - getSeverityRank(a.alert.level);
     if (rankDiff !== 0) return rankDiff;
-    return a.timestamp.localeCompare(b.timestamp);
+    if (customRulesActive && a.order !== b.order) return a.order - b.order;
+    return a.alert.timestamp.localeCompare(b.alert.timestamp);
   });
+
+  const result = entries.map(e => e.alert);
 
   return {
     alerts: result,
     kept: result.length,
     below_severity,
     ignored_initial,
+    ignored_by_rule,
   };
 }
 

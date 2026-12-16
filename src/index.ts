@@ -3,6 +3,16 @@ import { registerScheduler, type ServerContext } from './scheduler.ts';
 import { runTestReport } from './test.ts';
 import { registerApiRoutes } from './api/routes.ts';
 import { loadConfig } from './config.ts';
+import {
+  BUILTIN_RULE_DEFINITIONS,
+  DEFAULT_SEVERITY_RULES,
+  discoverKnownServices,
+  isDefaultSeverityRules,
+  loadSeverityRules,
+  resetSeverityRules,
+  saveSeverityRules,
+} from './severity-rules.ts';
+import { SEVERITY_RULES_UI_SCRIPT } from './severity-rules-ui.ts';
 import { PLUGIN_VERSION } from './version.ts';
 
 // Komari plugin runtime injects 'server' module or global definePlugin
@@ -26,6 +36,20 @@ export function isAdminPrincipal(principal: any): boolean {
   );
 }
 
+function parseJsonBody(body: unknown): Record<string, any> {
+  if (typeof body === 'string' && body.trim()) {
+    try {
+      const parsed = JSON.parse(body);
+      if (parsed && typeof parsed === 'object') return parsed as Record<string, any>;
+    } catch {
+      return {};
+    }
+  } else if (body && typeof body === 'object') {
+    return body as Record<string, any>;
+  }
+  return {};
+}
+
 /**
  * Plugin lifecycle: load()
  */
@@ -42,7 +66,7 @@ export async function load(): Promise<void> {
     }
   }
 
-  // Register manual test endpoints
+  // Register admin endpoints
   // @ts-expect-error server.route
   if (typeof serverInstance.route === 'function') {
     const testRouteHandler = async (req: any, res: any) => {
@@ -56,16 +80,7 @@ export async function load(): Promise<void> {
           return;
         }
 
-        let options = {};
-        if (typeof req.body === 'string' && req.body.trim()) {
-          try {
-            options = JSON.parse(req.body);
-          } catch {
-            // ignore
-          }
-        } else if (req.body && typeof req.body === 'object') {
-          options = req.body;
-        }
+        const options = parseJsonBody(req.body);
 
         const result = await runTestReport(serverInstance, options);
         res.statusCode = result.success ? 200 : 400;
@@ -122,6 +137,103 @@ export async function load(): Promise<void> {
     // @ts-expect-error server.route
     serverInstance.route('POST', '/api/ipqa-alert-report/sync', syncRouteHandler);
     console.log('[IPQA] Admin sync endpoints registered at /api/plugin/ipqa-alert-report/sync');
+
+    const getSeverityRulesHandler = async (req: any, res: any) => {
+      try {
+        const p = req?.context?.principal;
+        if (!isAdminPrincipal(p)) {
+          res.statusCode = 403;
+          res.setHeader('Content-Type', 'application/json; charset=utf-8');
+          res.end(JSON.stringify({ success: false, error: 'Forbidden: Admin access required' }));
+          return;
+        }
+        const rules = loadSeverityRules();
+        res.statusCode = 200;
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.setHeader('Cache-Control', 'private, no-store');
+        res.end(
+          JSON.stringify({
+            success: true,
+            rules,
+            defaults: DEFAULT_SEVERITY_RULES,
+            catalog: BUILTIN_RULE_DEFINITIONS,
+            knownServices: discoverKnownServices(),
+            isDefault: isDefaultSeverityRules(rules),
+          })
+        );
+      } catch (err: any) {
+        res.statusCode = 500;
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.end(
+          JSON.stringify({
+            success: false,
+            error: err instanceof Error ? err.message : String(err),
+          })
+        );
+      }
+    };
+
+    const saveSeverityRulesHandler = async (req: any, res: any) => {
+      try {
+        const p = req?.context?.principal;
+        if (!isAdminPrincipal(p)) {
+          res.statusCode = 403;
+          res.setHeader('Content-Type', 'application/json; charset=utf-8');
+          res.end(JSON.stringify({ success: false, error: 'Forbidden: Admin access required' }));
+          return;
+        }
+
+        const payload = parseJsonBody(req.body);
+        const saved = payload.reset === true
+          ? resetSeverityRules()
+          : saveSeverityRules(payload.rules ?? payload);
+
+        res.statusCode = 200;
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.setHeader('Cache-Control', 'private, no-store');
+        res.end(
+          JSON.stringify({
+            success: true,
+            rules: saved,
+            isDefault: isDefaultSeverityRules(saved),
+            message:
+              payload.reset === true
+                ? '已恢复默认等级与排序规则，并立即生效。'
+                : '自定义告警等级与排序已保存，并立即对通知和前端生效。',
+          })
+        );
+      } catch (err: any) {
+        res.statusCode = 500;
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.end(
+          JSON.stringify({
+            success: false,
+            error: err instanceof Error ? err.message : String(err),
+          })
+        );
+      }
+    };
+
+    // @ts-expect-error server.route
+    serverInstance.route('GET', '/api/plugin/ipqa-alert-report/severity-rules', getSeverityRulesHandler);
+    // @ts-expect-error server.route
+    serverInstance.route('GET', '/api/ipqa-alert-report/severity-rules', getSeverityRulesHandler);
+    // @ts-expect-error server.route
+    serverInstance.route('POST', '/api/plugin/ipqa-alert-report/severity-rules', saveSeverityRulesHandler);
+    // @ts-expect-error server.route
+    serverInstance.route('POST', '/api/ipqa-alert-report/severity-rules', saveSeverityRulesHandler);
+    const severityUiHandler = (_req: any, res: any) => {
+      res.statusCode = 200;
+      res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+      res.setHeader('Cache-Control', 'private, no-cache');
+      res.end(SEVERITY_RULES_UI_SCRIPT);
+    };
+
+    // @ts-expect-error server.route
+    serverInstance.route('GET', '/api/plugin/ipqa-alert-report/severity-rules-ui.js', severityUiHandler);
+    // @ts-expect-error server.route
+    serverInstance.route('GET', '/api/ipqa-alert-report/severity-rules-ui.js', severityUiHandler);
+    console.log('[IPQA] Severity rules endpoints registered at /api/plugin/ipqa-alert-report/severity-rules');
   }
 
   const rpcJobs = createRpcJobs();
@@ -137,6 +249,20 @@ export async function load(): Promise<void> {
     }));
     // @ts-expect-error server.registerRPC
     serverInstance.registerRPC('plugin:ipqaGetJob', (params: any) => rpcJobs.get(String(params?.id || '')));
+    // @ts-expect-error server.registerRPC
+    serverInstance.registerRPC('plugin:ipqaGetSeverityRules', () => ({
+      rules: loadSeverityRules(),
+      defaults: DEFAULT_SEVERITY_RULES,
+      catalog: BUILTIN_RULE_DEFINITIONS,
+      knownServices: discoverKnownServices(),
+    }));
+    // @ts-expect-error server.registerRPC
+    serverInstance.registerRPC('plugin:ipqaSaveSeverityRules', (params: any) => {
+      if (params?.reset === true) {
+        return { rules: resetSeverityRules() };
+      }
+      return { rules: saveSeverityRules(params?.rules ?? params) };
+    });
   }
 
   registerScheduler(serverInstance);

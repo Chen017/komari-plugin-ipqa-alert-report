@@ -2,8 +2,15 @@ import { formatBeijingDateKey, getBeijingParts } from '../time.ts';
 import { publicAccess, redactPublic } from './public-access.ts';
 import type { ServerContext } from '../scheduler.ts';
 import type { Severity } from '../types.ts';
+import type { IpqaDailyPairedReport } from '../ipqa/types.ts';
 import { DEFAULT_CONFIG, normalizeSeverity } from '../config.ts';
-import { getSeverityRank } from '../ipqa.ts';
+import {
+  applyRulesToChanges,
+  isDefaultSeverityRules,
+  loadSeverityRules,
+  normalizeSeverityRules,
+  type SeverityRulesConfig,
+} from '../severity-rules.ts';
 import {
   getDailyReport,
   getFleetOverview,
@@ -55,7 +62,7 @@ function getRequestAndResponse(req: any, res: any): {
     typeof req?.url === 'string' ? req.url : ''
   );
 
-  const sendJson = (status: number, data: any, maxAgeSeconds = 60) => {
+  const sendJson = (status: number, data: any, _maxAgeSeconds = 60) => {
     res.statusCode = status;
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
     res.setHeader('Cache-Control', 'private, no-store');
@@ -65,6 +72,25 @@ function getRequestAndResponse(req: any, res: any): {
   return { pathname, query, sendJson };
 }
 
+function applyRulesToDailyReport(
+  report: IpqaDailyPairedReport | null,
+  rules: SeverityRulesConfig,
+  minSeverity: Severity = 'INFO'
+): IpqaDailyPairedReport | null {
+  if (!report || !Array.isArray(report.changesFromPrevious)) {
+    return report;
+  }
+  const recomputed = applyRulesToChanges(
+    report.changesFromPrevious,
+    rules,
+    minSeverity
+  );
+  return {
+    ...report,
+    changesFromPrevious: recomputed,
+  };
+}
+
 // Data query handlers
 export function handleGetCapabilities() {
   return {
@@ -72,18 +98,47 @@ export function handleGetCapabilities() {
     plugin_version: PLUGIN_VERSION,
     archive_api: true,
     change_api: true,
+    severity_rules: true,
     ipv4: true,
     ipv6: true,
   };
 }
 
-export function filterFleetOverview(overview: any, filterUuids?: string[]): any {
+export function filterFleetOverview(
+  overview: any,
+  filterUuids?: string[],
+  severityRules?: SeverityRulesConfig,
+  minSeverity: Severity = 'INFO'
+): any {
   if (!overview || !Array.isArray(overview.nodes)) {
     return overview;
   }
   const set = Array.isArray(filterUuids) ? new Set(filterUuids) : null;
   const today = formatBeijingDateKey(getBeijingParts(new Date()));
-  const filteredNodes = overview.nodes.filter((n: any) => !set || set.has(n.uuid)).map((n: any) => ({ ...n, changes_today: n.latest_date === today ? n.changes_today : 0 }));
+  const rules = severityRules ? normalizeSeverityRules(severityRules) : loadSeverityRules();
+  const shouldRecomputeChanges =
+    !isDefaultSeverityRules(rules) || minSeverity !== 'INFO';
+
+  const filteredNodes = overview.nodes
+    .filter((n: any) => !set || set.has(n.uuid))
+    .map((n: any) => {
+      if (n.latest_date !== today) {
+        return { ...n, changes_today: 0 };
+      }
+      if (shouldRecomputeChanges && isValidNodeId(n.uuid)) {
+        const todayReport = getDailyReport(n.uuid, today);
+        if (todayReport && Array.isArray(todayReport.changesFromPrevious)) {
+          const count = applyRulesToChanges(
+            todayReport.changesFromPrevious,
+            rules,
+            minSeverity
+          ).length;
+          return { ...n, changes_today: count };
+        }
+      }
+      return { ...n, changes_today: n.changes_today };
+    });
+
   return {
     ...overview,
     total_nodes: set ? filteredNodes.length : overview.total_nodes,
@@ -94,7 +149,11 @@ export function filterFleetOverview(overview: any, filterUuids?: string[]): any 
   };
 }
 
-export function handleGetOverview(filterUuids?: string[]) {
+export function handleGetOverview(
+  filterUuids?: string[],
+  severityRules?: SeverityRulesConfig,
+  minSeverity: Severity = 'INFO'
+) {
   const overview = getFleetOverview();
   if (!overview) {
     return {
@@ -108,10 +167,15 @@ export function handleGetOverview(filterUuids?: string[]) {
       nodes: [],
     };
   }
-  return filterFleetOverview(overview, filterUuids);
+  return filterFleetOverview(overview, filterUuids, severityRules, minSeverity);
 }
 
-export async function handleGetOverviewAsync(server?: ServerContext, filterUuids?: string[]) {
+export async function handleGetOverviewAsync(
+  server?: ServerContext,
+  filterUuids?: string[],
+  severityRules?: SeverityRulesConfig,
+  minSeverity: Severity = 'INFO'
+) {
   let overview = getFleetOverview();
   if (!overview) {
     return {
@@ -152,22 +216,42 @@ export async function handleGetOverviewAsync(server?: ServerContext, filterUuids
     }
   }
 
-  return filterFleetOverview(overview, filterUuids);
+  return filterFleetOverview(overview, filterUuids, severityRules, minSeverity);
 }
 
-export function handleGetNodes(filterUuids?: string[]) {
-  const overview = handleGetOverview(filterUuids);
+export function handleGetNodes(
+  filterUuids?: string[],
+  severityRules?: SeverityRulesConfig,
+  minSeverity: Severity = 'INFO'
+) {
+  const overview = handleGetOverview(filterUuids, severityRules, minSeverity);
   return overview.nodes ?? [];
 }
 
-export async function handleGetNodesAsync(server?: ServerContext, filterUuids?: string[]) {
-  const overview = await handleGetOverviewAsync(server, filterUuids);
+export async function handleGetNodesAsync(
+  server?: ServerContext,
+  filterUuids?: string[],
+  severityRules?: SeverityRulesConfig,
+  minSeverity: Severity = 'INFO'
+) {
+  const overview = await handleGetOverviewAsync(
+    server,
+    filterUuids,
+    severityRules,
+    minSeverity
+  );
   return overview.nodes ?? [];
 }
 
-export function handleGetNodeLatest(uuid: string) {
+export function handleGetNodeLatest(
+  uuid: string,
+  severityRules?: SeverityRulesConfig,
+  minSeverity: Severity = 'INFO'
+) {
   if (!isValidNodeId(uuid)) return null;
-  return getLatestDailyReport(uuid);
+  const rep = getLatestDailyReport(uuid);
+  const rules = severityRules ? normalizeSeverityRules(severityRules) : loadSeverityRules();
+  return applyRulesToDailyReport(rep, rules, minSeverity);
 }
 
 export function handleGetNodeArchives(uuid: string, limit = 30, before?: string) {
@@ -183,22 +267,33 @@ export function handleGetNodeArchives(uuid: string, limit = 30, before?: string)
   return { uuid, dates, total, hasMore: total > dates.length };
 }
 
-export function handleGetNodeArchive(uuid: string, date: string) {
+export function handleGetNodeArchive(
+  uuid: string,
+  date: string,
+  severityRules?: SeverityRulesConfig,
+  minSeverity: Severity = 'INFO'
+) {
   if (!isValidNodeId(uuid) || !isValidArchiveDate(date)) return null;
-  return getDailyReport(uuid, date);
+  const rep = getDailyReport(uuid, date);
+  const rules = severityRules ? normalizeSeverityRules(severityRules) : loadSeverityRules();
+  return applyRulesToDailyReport(rep, rules, minSeverity);
 }
 
-export function handleGetNodeChanges(uuid: string, minSeverity: Severity = 'INFO') {
+export function handleGetNodeChanges(
+  uuid: string,
+  minSeverity: Severity = 'INFO',
+  severityRules?: SeverityRulesConfig
+) {
   if (!uuid) return { uuid, changes: [] };
   const dates = listDailyDates(uuid).slice(0, 30);
+  const rules = severityRules ? normalizeSeverityRules(severityRules) : loadSeverityRules();
   const changes = [];
-  const minRank = getSeverityRank(minSeverity);
   for (const d of dates) {
     const rep = getDailyReport(uuid, d);
     if (rep?.changesFromPrevious?.length) {
-      changes.push(...rep.changesFromPrevious.filter(change =>
-        getSeverityRank(change.severity) >= minRank
-      ));
+      changes.push(
+        ...applyRulesToChanges(rep.changesFromPrevious, rules, minSeverity)
+      );
     }
   }
   return { uuid, changes };
@@ -245,15 +340,42 @@ export function handleGetNodeMediaHistory(uuid: string) {
  */
 export function registerApiRoutes(server: ServerContext, initialSeverity: Severity = 'INFO'): void {
   let cachedSeverity = initialSeverity;
-  const getMinSeverity = async (): Promise<Severity> => {
-    if (typeof server.getConfig !== 'function') return DEFAULT_CONFIG.min_severity;
+  const getSeverityPolicy = async (): Promise<{
+    minSeverity: Severity;
+    severityRules: SeverityRulesConfig;
+  }> => {
+    if (typeof server.getConfig !== 'function') {
+      return {
+        minSeverity: DEFAULT_CONFIG.min_severity,
+        severityRules: loadSeverityRules(),
+      };
+    }
     const config = await server.getConfig();
     if (!config || typeof config !== 'object') {
       throw new Error('Unable to read plugin severity configuration');
     }
     cachedSeverity = normalizeSeverity(config.min_severity);
-    return cachedSeverity;
+    const severityRules =
+      config.severity_rules !== undefined && config.severity_rules !== null
+        ? normalizeSeverityRules(config.severity_rules)
+        : loadSeverityRules();
+    return { minSeverity: cachedSeverity, severityRules };
   };
+
+  const getSafeSeverityPolicy = async (): Promise<{
+    minSeverity: Severity;
+    severityRules: SeverityRulesConfig;
+  }> => {
+    try {
+      return await getSeverityPolicy();
+    } catch {
+      return {
+        minSeverity: cachedSeverity,
+        severityRules: loadSeverityRules(),
+      };
+    }
+  };
+
   // 1. Register RPC methods (Komari native RPC)
   // @ts-expect-error server.registerRPC
   if (typeof server.registerRPC === 'function') {
@@ -261,17 +383,27 @@ export function registerApiRoutes(server: ServerContext, initialSeverity: Severi
       // @ts-expect-error server.registerRPC
       server.registerRPC('plugin:ipqaGetCapabilities', () => handleGetCapabilities());
       // @ts-expect-error server.registerRPC
-      server.registerRPC('plugin:ipqaGetOverview', (p: any) => handleGetOverview(p?.uuids));
+      server.registerRPC('plugin:ipqaGetOverview', (p: any) =>
+        handleGetOverview(p?.uuids, loadSeverityRules(), cachedSeverity)
+      );
       // @ts-expect-error server.registerRPC
-      server.registerRPC('plugin:ipqaGetNodes', (p: any) => handleGetNodes(p?.uuids));
+      server.registerRPC('plugin:ipqaGetNodes', (p: any) =>
+        handleGetNodes(p?.uuids, loadSeverityRules(), cachedSeverity)
+      );
       // @ts-expect-error server.registerRPC
-      server.registerRPC('plugin:ipqaGetNodeLatest', (p: any) => handleGetNodeLatest(p?.uuid));
+      server.registerRPC('plugin:ipqaGetNodeLatest', (p: any) =>
+        handleGetNodeLatest(p?.uuid, loadSeverityRules())
+      );
       // @ts-expect-error server.registerRPC
       server.registerRPC('plugin:ipqaGetNodeArchives', (p: any) => handleGetNodeArchives(p?.uuid, p?.limit, p?.before));
       // @ts-expect-error server.registerRPC
-      server.registerRPC('plugin:ipqaGetNodeArchive', (p: any) => handleGetNodeArchive(p?.uuid, p?.date));
+      server.registerRPC('plugin:ipqaGetNodeArchive', (p: any) =>
+        handleGetNodeArchive(p?.uuid, p?.date, loadSeverityRules())
+      );
       // @ts-expect-error server.registerRPC
-      server.registerRPC('plugin:ipqaGetNodeChanges', (p: any) => handleGetNodeChanges(p?.uuid, cachedSeverity));
+      server.registerRPC('plugin:ipqaGetNodeChanges', (p: any) =>
+        handleGetNodeChanges(p?.uuid, cachedSeverity, loadSeverityRules())
+      );
       // @ts-expect-error server.registerRPC
       server.registerRPC('plugin:ipqaGetNodeScoreHistory', (p: any) => handleGetNodeScoreHistory(p?.uuid));
       // @ts-expect-error server.registerRPC
@@ -306,14 +438,37 @@ export function registerApiRoutes(server: ServerContext, initialSeverity: Severi
 
       // 2. /overview
       if (pathname.endsWith('/overview')) {
-        const overview = await handleGetOverviewAsync(server, uuidsParam);
-        sendJson(200, visible === null ? overview : filterFleetOverview(overview, [...visible]), 10);
+        const policy = await getSafeSeverityPolicy();
+        const overview = await handleGetOverviewAsync(
+          server,
+          uuidsParam,
+          policy.severityRules,
+          policy.minSeverity
+        );
+        sendJson(
+          200,
+          visible === null
+            ? overview
+            : filterFleetOverview(
+                overview,
+                [...visible],
+                policy.severityRules,
+                policy.minSeverity
+              ),
+          10
+        );
         return;
       }
 
       // 3. /nodes
       if (pathname.endsWith('/nodes')) {
-        const nodes = await handleGetNodesAsync(server, uuidsParam);
+        const policy = await getSafeSeverityPolicy();
+        const nodes = await handleGetNodesAsync(
+          server,
+          uuidsParam,
+          policy.severityRules,
+          policy.minSeverity
+        );
         sendJson(200, visible === null ? nodes : nodes.filter((node: any) => visible.has(node.uuid)), 10);
         return;
       }
@@ -335,7 +490,8 @@ export function registerApiRoutes(server: ServerContext, initialSeverity: Severi
 
         // 4a. /nodes/:uuid/latest
         if (action === 'latest') {
-          const latest = handleGetNodeLatest(uuid);
+          const policy = await getSafeSeverityPolicy();
+          const latest = handleGetNodeLatest(uuid, policy.severityRules);
           if (!latest) {
             sendJson(404, { error: 'No archive found for node' });
             return;
@@ -348,7 +504,8 @@ export function registerApiRoutes(server: ServerContext, initialSeverity: Severi
         if (action === 'archives') {
           const dateParam = parts[2];
           if (dateParam) {
-            const report = handleGetNodeArchive(uuid, dateParam);
+            const policy = await getSafeSeverityPolicy();
+            const report = handleGetNodeArchive(uuid, dateParam, policy.severityRules);
             if (!report) {
               sendJson(404, { error: `No archive found for date ${dateParam}` });
               return;
@@ -364,7 +521,12 @@ export function registerApiRoutes(server: ServerContext, initialSeverity: Severi
 
         // 4c. /nodes/:uuid/changes
         if (action === 'changes') {
-          const result = handleGetNodeChanges(uuid, await getMinSeverity());
+          const policy = await getSeverityPolicy();
+          const result = handleGetNodeChanges(
+            uuid,
+            policy.minSeverity,
+            policy.severityRules
+          );
           sendJson(200, result, 0);
           return;
         }

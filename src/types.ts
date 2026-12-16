@@ -1,3 +1,6 @@
+import type { ChangeCategory } from './ipqa/types.ts';
+import type { SeverityRulesConfig } from './severity-rules.ts';
+
 export type Severity = 'INFO' | 'WARNING' | 'CRITICAL';
 
 export interface PluginConfig {
@@ -9,6 +12,7 @@ export interface PluginConfig {
   notify_collection_failures: boolean;
   template: string;
   sync_archives?: boolean;
+  severity_rules?: SeverityRulesConfig;
 }
 
 export interface KomariNode {
@@ -26,6 +30,11 @@ export interface IpqaAlert {
   raw: string;
   source?: 'archive_diff' | 'alerts_log';
   dedupeKey?: string;
+  changeCategory?: ChangeCategory;
+  changeField?: string;
+  beforeValue?: unknown;
+  afterValue?: unknown;
+  ruleId?: string;
 }
 
 export type NodeCollectionStatus =
