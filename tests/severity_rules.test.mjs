@@ -5,18 +5,14 @@ import * as path from 'node:path';
 import {
   DEFAULT_SEVERITY_RULES,
   applyRulesToChanges,
-  buildServiceRuleId,
+  buildSeverityRulesFromConfig,
   createDefaultSeverityRules,
   isDefaultSeverityRules,
-  loadSeverityRules,
-  normalizeSeverityRules,
-  resetSeverityRules,
   resolveAlertRule,
   resolveSemanticChangeRule,
-  saveSeverityRules,
 } from '../src/severity-rules.ts';
 import { filterAlerts, mergeAlerts, parseAlertLine } from '../src/ipqa.ts';
-import { DEFAULT_CONFIG } from '../src/config.ts';
+import { DEFAULT_CONFIG, loadConfig } from '../src/config.ts';
 import { semanticChangesToAlerts } from '../src/ipqa/archive-alerts.ts';
 import {
   handleGetNodeArchive,
@@ -40,52 +36,58 @@ async function withTempStorage(fn) {
   }
 }
 
-test('differentiates media limited vs blocked and AI vs streaming services', () => {
+test('maps the 7 IPQA services (including Netflix limited vs blocked) and general categories', () => {
   const rules = createDefaultSeverityRules();
   assert.equal(isDefaultSeverityRules(rules), true);
 
-  const nfLimited = {
-    date: '2026-12-16',
-    nodeUuid: 'n1',
-    ipVersion: 'IPv6',
-    category: 'media',
-    severity: 'CRITICAL',
-    field: 'media.Netflix.status',
-    before: '解锁',
-    after: '仅自制',
-    description: 'Netflix 解锁状态变动: [解锁] -> [仅自制]',
-  };
-  const nfBlocked = {
-    ...nfLimited,
-    ipVersion: 'IPv4',
-    after: '失败',
-    description: 'Netflix 解锁状态变动: [解锁] -> [失败]',
-  };
-  const gptBlocked = {
-    ...nfBlocked,
-    field: 'media.ChatGPT.status',
-    description: 'ChatGPT 解锁状态变动: [解锁] -> [失败]',
-  };
+  const cases = [
+    ['media.Netflix.status', '解锁', '仅自制', 'sev_netflix_limited'],
+    ['media.Netflix.status', '解锁', '失败', 'sev_netflix_blocked'],
+    ['media.Disney+.status', '解锁', '失败', 'sev_disneyplus'],
+    ['media.YouTube.status', '解锁', '失败', 'sev_youtube'],
+    ['media.TikTok.status', '解锁', '仅自制', 'sev_tiktok'],
+    ['media.AmazonPV.status', '解锁', '失败', 'sev_amazonpv'],
+    ['media.Reddit.status', '解锁', '失败', 'sev_reddit'],
+    ['media.ChatGPT.status', '解锁', '失败', 'sev_chatgpt'],
+    ['media.YouTube.region', 'US', 'JP', 'sev_media_region'],
+    ['media.Netflix.status', '仅自制', '解锁', 'sev_media_improved'],
+  ];
 
-  assert.equal(resolveSemanticChangeRule(nfLimited, rules).baseRuleId, 'media.limited');
-  assert.equal(resolveSemanticChangeRule(nfBlocked, rules).baseRuleId, 'media.blocked');
-  assert.equal(resolveSemanticChangeRule(gptBlocked, rules).baseRuleId, 'ai.blocked');
+  for (const [field, before, after, expectedKey] of cases) {
+    const resolved = resolveSemanticChangeRule(
+      {
+        date: '2026-12-16',
+        nodeUuid: 'n1',
+        ipVersion: 'IPv4',
+        category: 'media',
+        severity: 'CRITICAL',
+        field,
+        before,
+        after,
+        description: `${field}: [${before}] -> [${after}]`,
+      },
+      rules
+    );
+    assert.equal(resolved.ruleKey, expectedKey, `Expected ${field} (${before}->${after}) to map to ${expectedKey}`);
+  }
 });
 
-test('per-service overrides and IGNORE tier work with exact precedence', () => {
-  const rules = createDefaultSeverityRules();
-  const nfLimitedId = buildServiceRuleId('Netflix', 'limited');
-  const nfBlockedId = buildServiceRuleId('Netflix', 'blocked');
+test('buildSeverityRulesFromConfig applies native Komari select fields and IGNORE tier', async () => {
+  const cfg = await loadConfig({
+    getConfig: async () => ({
+      sev_netflix_limited: 'INFO',
+      sev_netflix_blocked: 'WARNING',
+      sev_media_region: 'IGNORE',
+      sev_chatgpt: 'CRITICAL',
+    }),
+  });
 
-  // Move Netflix limited -> INFO, Netflix blocked -> WARNING, while ChatGPT stays CRITICAL
-  rules.tiers.WARNING.unshift(nfBlockedId);
-  rules.tiers.INFO.unshift(nfLimitedId);
-  // Move media.region -> IGNORE
-  rules.tiers.WARNING = rules.tiers.WARNING.filter(id => id !== 'media.region');
-  rules.tiers.IGNORE.push('media.region');
-
-  const normalized = normalizeSeverityRules(rules);
-  assert.equal(isDefaultSeverityRules(normalized), false);
+  assert.ok(cfg.severity_rules);
+  assert.equal(isDefaultSeverityRules(cfg.severity_rules), false);
+  assert.equal(cfg.severity_rules.sev_netflix_limited, 'INFO');
+  assert.equal(cfg.severity_rules.sev_netflix_blocked, 'WARNING');
+  assert.equal(cfg.severity_rules.sev_media_region, 'IGNORE');
+  assert.equal(cfg.severity_rules.sev_chatgpt, 'CRITICAL');
 
   const changes = [
     {
@@ -134,8 +136,7 @@ test('per-service overrides and IGNORE tier work with exact precedence', () => {
     },
   ];
 
-  const applied = applyRulesToChanges(changes, normalized, 'INFO');
-  // media.region ignored -> 3 remain, sorted CRITICAL (ChatGPT) -> WARNING (Netflix blocked) -> INFO (Netflix limited)
+  const applied = applyRulesToChanges(changes, cfg.severity_rules, 'INFO');
   assert.equal(applied.length, 3);
   assert.deepEqual(
     applied.map(c => [c.field, c.after, c.severity]),
@@ -146,69 +147,15 @@ test('per-service overrides and IGNORE tier work with exact precedence', () => {
     ]
   );
 
-  // Original objects are not mutated
+  // Original objects are never mutated
   assert.equal(changes[0].severity, 'CRITICAL');
 });
 
-test('custom ordering within the same tier governs notification and API sort order', () => {
-  const rules = createDefaultSeverityRules();
-  // Put media.region BEFORE identity.meta in WARNING
-  rules.tiers.WARNING = [
-    'media.region',
-    ...rules.tiers.WARNING.filter(id => id !== 'media.region'),
-  ];
-  const normalized = normalizeSeverityRules(rules);
-
-  const report = {
-    schemaVersion: 1,
-    nodeUuid: 'n1',
-    date: '2026-12-16',
-    updatedAt: '2026-12-16T04:00:00Z',
-    v4: { timestamp: '2026-12-16T04:00:00Z' },
-    v6: null,
-    summary: { hasV4: true, hasV6: false, highestRiskCategory: 'Low', highestRiskSource: 'None', mediaSummary: {}, aiSummary: {} },
-    changesFromPrevious: [
-      {
-        date: '2026-12-16',
-        nodeUuid: 'n1',
-        ipVersion: 'IPv4',
-        category: 'identity',
-        severity: 'WARNING',
-        field: 'info.isp',
-        before: 'ISP-A',
-        after: 'ISP-B',
-        description: 'ISP 发生变更: [ISP-A] -> [ISP-B]',
-      },
-      {
-        date: '2026-12-16',
-        nodeUuid: 'n1',
-        ipVersion: 'IPv4',
-        category: 'media',
-        severity: 'WARNING',
-        field: 'media.Netflix.region',
-        before: 'US',
-        after: 'HK',
-        description: 'Netflix 解锁地区变动: [US] -> [HK]',
-      },
-    ],
-  };
-
-  const alerts = semanticChangesToAlerts('n1', report);
-  const filtered = filterAlerts(alerts, {
-    ...DEFAULT_CONFIG,
-    severity_rules: normalized,
-  });
-
-  assert.deepEqual(
-    filtered.alerts.map(a => a.changeField),
-    ['media.Netflix.region', 'info.isp']
-  );
-});
-
 test('custom rules take precedence over raw alerts.log CRITICAL in both merge and fallback modes', () => {
-  const rules = createDefaultSeverityRules();
-  rules.tiers.WARNING.unshift(buildServiceRuleId('Netflix', 'any_downgrade'));
-  const normalized = normalizeSeverityRules(rules);
+  const rules = buildSeverityRulesFromConfig({
+    sev_netflix_limited: 'WARNING',
+    sev_netflix_blocked: 'WARNING',
+  });
 
   const semanticAlerts = semanticChangesToAlerts('n1', {
     schemaVersion: 1,
@@ -217,7 +164,14 @@ test('custom rules take precedence over raw alerts.log CRITICAL in both merge an
     updatedAt: '2026-12-16T04:00:00Z',
     v4: { timestamp: '2026-12-16T04:00:00Z' },
     v6: null,
-    summary: { hasV4: true, hasV6: false, highestRiskCategory: 'Low', highestRiskSource: 'None', mediaSummary: {}, aiSummary: {} },
+    summary: {
+      hasV4: true,
+      hasV6: false,
+      highestRiskCategory: 'Low',
+      highestRiskSource: 'None',
+      mediaSummary: {},
+      aiSummary: {},
+    },
     changesFromPrevious: [
       {
         date: '2026-12-16',
@@ -240,26 +194,26 @@ test('custom rules take precedence over raw alerts.log CRITICAL in both merge an
   legacyLine.source = 'alerts_log';
 
   // 1. Merged mode: legacy CRITICAL must NOT override custom WARNING
-  const merged = mergeAlerts('n1', semanticAlerts, [legacyLine], normalized);
+  const merged = mergeAlerts('n1', semanticAlerts, [legacyLine], rules);
   const filteredMerged = filterAlerts(merged.merged, {
     ...DEFAULT_CONFIG,
-    severity_rules: normalized,
+    severity_rules: rules,
   });
   assert.equal(filteredMerged.alerts.length, 1);
   assert.equal(filteredMerged.alerts[0].level, 'WARNING');
 
   // 2. Fallback alerts.log-only mode: legacy CRITICAL is still downgraded to WARNING
-  const resolvedLegacy = resolveAlertRule(legacyLine, normalized);
+  const resolvedLegacy = resolveAlertRule(legacyLine, rules);
   assert.equal(resolvedLegacy.severity, 'WARNING');
   const filteredFallback = filterAlerts([legacyLine], {
     ...DEFAULT_CONFIG,
-    severity_rules: normalized,
+    severity_rules: rules,
   });
   assert.equal(filteredFallback.alerts.length, 1);
   assert.equal(filteredFallback.alerts[0].level, 'WARNING');
 });
 
-test('saved severity rules apply in real time to historical archives and overview API', async () => {
+test('native server.getConfig severity rules apply in real time to historical archives and API routes', async () => {
   await withTempStorage(async () => {
     const today = formatBeijingDateKey(getBeijingParts(new Date()));
     saveDailyReport('node-rt', {
@@ -315,44 +269,44 @@ test('saved severity rules apply in real time to historical archives and overvie
       ],
     });
 
-    // Before customization: Netflix limited is CRITICAL
-    assert.equal(handleGetNodeChanges('node-rt', 'INFO').changes[0].severity, 'CRITICAL');
-    assert.equal(handleGetNodeLatest('node-rt').changesFromPrevious[0].severity, 'CRITICAL');
-    assert.equal(handleGetNodeArchive('node-rt', today).changesFromPrevious[0].severity, 'CRITICAL');
+    const defaultRules = DEFAULT_SEVERITY_RULES;
+    assert.equal(handleGetNodeChanges('node-rt', 'INFO', defaultRules).changes[0].severity, 'CRITICAL');
 
-    // Save custom rule: move Netflix limited -> WARNING
-    const custom = createDefaultSeverityRules();
-    custom.tiers.WARNING.unshift(buildServiceRuleId('Netflix', 'limited'));
-    saveSeverityRules(custom);
-    assert.equal(isDefaultSeverityRules(loadSeverityRules()), false);
+    const customRules = buildSeverityRulesFromConfig({ sev_netflix_limited: 'WARNING' });
+    assert.equal(handleGetNodeChanges('node-rt', 'INFO', customRules).changes[0].severity, 'WARNING');
+    assert.equal(handleGetNodeChanges('node-rt', 'CRITICAL', customRules).changes.length, 0);
+    assert.equal(handleGetNodeLatest('node-rt', customRules).changesFromPrevious[0].severity, 'WARNING');
+    assert.equal(handleGetNodeArchive('node-rt', today, customRules).changesFromPrevious[0].severity, 'WARNING');
+    assert.equal(handleGetOverview(undefined, customRules, 'CRITICAL').nodes[0].changes_today, 0);
 
-    // Immediately reflected on /changes, /latest, /archives/:date without re-syncing
-    assert.equal(handleGetNodeChanges('node-rt', 'INFO').changes[0].severity, 'WARNING');
-    assert.equal(handleGetNodeChanges('node-rt', 'CRITICAL').changes.length, 0);
-    assert.equal(handleGetNodeLatest('node-rt').changesFromPrevious[0].severity, 'WARNING');
-    assert.equal(handleGetNodeArchive('node-rt', today).changesFromPrevious[0].severity, 'WARNING');
-    assert.equal(handleGetOverview(undefined, undefined, 'CRITICAL').nodes[0].changes_today, 0);
-
-    // Reset back to default
-    resetSeverityRules();
-    assert.equal(isDefaultSeverityRules(loadSeverityRules()), true);
-    assert.equal(handleGetNodeChanges('node-rt', 'INFO').changes[0].severity, 'CRITICAL');
-
-    // Check API route integration
+    // Check API route integration with live server.getConfig()
+    let liveConfig = { min_severity: 'INFO', sev_netflix_limited: 'WARNING' };
     const routes = new Map();
     registerApiRoutes({
-      getConfig: async () => ({ min_severity: 'INFO' }),
+      getConfig: async () => liveConfig,
       route: (method, route, handler) => routes.set(`${method}:${route}`, handler),
       registerRPC: () => {},
     });
-    saveSeverityRules(custom);
     const handler = routes.get('GET:/api/plugin/ipqa-alert-report/v1/nodes/*action');
-    const res = { statusCode: 0, headers: {}, body: '', setHeader(k, v) { this.headers[k] = v; }, end(b) { this.body = b; } };
-    await handler(
-      { context: { principal: { type: 'user', roles: ['admin'] } }, url: '/api/plugin/ipqa-alert-report/v1/nodes/node-rt/changes' },
-      res
-    );
-    assert.equal(res.statusCode, 200);
-    assert.equal(JSON.parse(res.body).changes[0].severity, 'WARNING');
+    const callChanges = async () => {
+      const res = {
+        statusCode: 0,
+        headers: {},
+        body: '',
+        setHeader(k, v) { this.headers[k] = v; },
+        end(b) { this.body = b; },
+      };
+      await handler(
+        { context: { principal: { type: 'user', roles: ['admin'] } }, url: '/api/plugin/ipqa-alert-report/v1/nodes/node-rt/changes' },
+        res
+      );
+      assert.equal(res.statusCode, 200);
+      return JSON.parse(res.body).changes;
+    };
+
+    assert.equal((await callChanges())[0].severity, 'WARNING');
+
+    liveConfig = { min_severity: 'INFO', sev_netflix_limited: 'IGNORE' };
+    assert.equal((await callChanges()).length, 0);
   });
 });

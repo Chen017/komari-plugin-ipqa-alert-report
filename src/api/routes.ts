@@ -6,8 +6,9 @@ import type { IpqaDailyPairedReport } from '../ipqa/types.ts';
 import { DEFAULT_CONFIG, normalizeSeverity } from '../config.ts';
 import {
   applyRulesToChanges,
+  buildSeverityRulesFromConfig,
+  createDefaultSeverityRules,
   isDefaultSeverityRules,
-  loadSeverityRules,
   normalizeSeverityRules,
   type SeverityRulesConfig,
 } from '../severity-rules.ts';
@@ -115,7 +116,9 @@ export function filterFleetOverview(
   }
   const set = Array.isArray(filterUuids) ? new Set(filterUuids) : null;
   const today = formatBeijingDateKey(getBeijingParts(new Date()));
-  const rules = severityRules ? normalizeSeverityRules(severityRules) : loadSeverityRules();
+  const rules = severityRules
+    ? normalizeSeverityRules(severityRules)
+    : createDefaultSeverityRules();
   const shouldRecomputeChanges =
     !isDefaultSeverityRules(rules) || minSeverity !== 'INFO';
 
@@ -250,7 +253,9 @@ export function handleGetNodeLatest(
 ) {
   if (!isValidNodeId(uuid)) return null;
   const rep = getLatestDailyReport(uuid);
-  const rules = severityRules ? normalizeSeverityRules(severityRules) : loadSeverityRules();
+  const rules = severityRules
+    ? normalizeSeverityRules(severityRules)
+    : createDefaultSeverityRules();
   return applyRulesToDailyReport(rep, rules, minSeverity);
 }
 
@@ -275,7 +280,9 @@ export function handleGetNodeArchive(
 ) {
   if (!isValidNodeId(uuid) || !isValidArchiveDate(date)) return null;
   const rep = getDailyReport(uuid, date);
-  const rules = severityRules ? normalizeSeverityRules(severityRules) : loadSeverityRules();
+  const rules = severityRules
+    ? normalizeSeverityRules(severityRules)
+    : createDefaultSeverityRules();
   return applyRulesToDailyReport(rep, rules, minSeverity);
 }
 
@@ -286,7 +293,9 @@ export function handleGetNodeChanges(
 ) {
   if (!uuid) return { uuid, changes: [] };
   const dates = listDailyDates(uuid).slice(0, 30);
-  const rules = severityRules ? normalizeSeverityRules(severityRules) : loadSeverityRules();
+  const rules = severityRules
+    ? normalizeSeverityRules(severityRules)
+    : createDefaultSeverityRules();
   const changes = [];
   for (const d of dates) {
     const rep = getDailyReport(uuid, d);
@@ -338,8 +347,16 @@ export function handleGetNodeMediaHistory(uuid: string) {
  * Registers all versioned public read API endpoints (Section 25).
  * Registers both HTTP endpoints and RPC methods for maximum compatibility with all Komari environments.
  */
-export function registerApiRoutes(server: ServerContext, initialSeverity: Severity = 'INFO'): void {
+export function registerApiRoutes(
+  server: ServerContext,
+  initialSeverity: Severity = 'INFO',
+  initialRules?: SeverityRulesConfig
+): void {
   let cachedSeverity = initialSeverity;
+  let cachedRules: SeverityRulesConfig = initialRules
+    ? normalizeSeverityRules(initialRules)
+    : createDefaultSeverityRules();
+
   const getSeverityPolicy = async (): Promise<{
     minSeverity: Severity;
     severityRules: SeverityRulesConfig;
@@ -347,7 +364,7 @@ export function registerApiRoutes(server: ServerContext, initialSeverity: Severi
     if (typeof server.getConfig !== 'function') {
       return {
         minSeverity: DEFAULT_CONFIG.min_severity,
-        severityRules: loadSeverityRules(),
+        severityRules: cachedRules,
       };
     }
     const config = await server.getConfig();
@@ -355,11 +372,8 @@ export function registerApiRoutes(server: ServerContext, initialSeverity: Severi
       throw new Error('Unable to read plugin severity configuration');
     }
     cachedSeverity = normalizeSeverity(config.min_severity);
-    const severityRules =
-      config.severity_rules !== undefined && config.severity_rules !== null
-        ? normalizeSeverityRules(config.severity_rules)
-        : loadSeverityRules();
-    return { minSeverity: cachedSeverity, severityRules };
+    cachedRules = buildSeverityRulesFromConfig(config);
+    return { minSeverity: cachedSeverity, severityRules: cachedRules };
   };
 
   const getSafeSeverityPolicy = async (): Promise<{
@@ -371,7 +385,7 @@ export function registerApiRoutes(server: ServerContext, initialSeverity: Severi
     } catch {
       return {
         minSeverity: cachedSeverity,
-        severityRules: loadSeverityRules(),
+        severityRules: cachedRules,
       };
     }
   };
@@ -384,25 +398,25 @@ export function registerApiRoutes(server: ServerContext, initialSeverity: Severi
       server.registerRPC('plugin:ipqaGetCapabilities', () => handleGetCapabilities());
       // @ts-expect-error server.registerRPC
       server.registerRPC('plugin:ipqaGetOverview', (p: any) =>
-        handleGetOverview(p?.uuids, loadSeverityRules(), cachedSeverity)
+        handleGetOverview(p?.uuids, cachedRules, cachedSeverity)
       );
       // @ts-expect-error server.registerRPC
       server.registerRPC('plugin:ipqaGetNodes', (p: any) =>
-        handleGetNodes(p?.uuids, loadSeverityRules(), cachedSeverity)
+        handleGetNodes(p?.uuids, cachedRules, cachedSeverity)
       );
       // @ts-expect-error server.registerRPC
       server.registerRPC('plugin:ipqaGetNodeLatest', (p: any) =>
-        handleGetNodeLatest(p?.uuid, loadSeverityRules())
+        handleGetNodeLatest(p?.uuid, cachedRules)
       );
       // @ts-expect-error server.registerRPC
       server.registerRPC('plugin:ipqaGetNodeArchives', (p: any) => handleGetNodeArchives(p?.uuid, p?.limit, p?.before));
       // @ts-expect-error server.registerRPC
       server.registerRPC('plugin:ipqaGetNodeArchive', (p: any) =>
-        handleGetNodeArchive(p?.uuid, p?.date, loadSeverityRules())
+        handleGetNodeArchive(p?.uuid, p?.date, cachedRules)
       );
       // @ts-expect-error server.registerRPC
       server.registerRPC('plugin:ipqaGetNodeChanges', (p: any) =>
-        handleGetNodeChanges(p?.uuid, cachedSeverity, loadSeverityRules())
+        handleGetNodeChanges(p?.uuid, cachedSeverity, cachedRules)
       );
       // @ts-expect-error server.registerRPC
       server.registerRPC('plugin:ipqaGetNodeScoreHistory', (p: any) => handleGetNodeScoreHistory(p?.uuid));

@@ -410,7 +410,7 @@ export function filterAlerts(
   let ignored_initial = 0;
   let ignored_by_rule = 0;
 
-  const entries: Array<{ alert: IpqaAlert; order: number }> = [];
+  const filtered: IpqaAlert[] = [];
 
   for (const alert of alerts) {
     if (
@@ -422,7 +422,6 @@ export function filterAlerts(
     }
 
     let effectiveAlert = alert;
-    let order = Number.MAX_SAFE_INTEGER;
 
     if (customRulesActive && rules) {
       const resolved = resolveAlertRule(alert, rules);
@@ -430,14 +429,13 @@ export function filterAlerts(
         ignored_by_rule++;
         continue;
       }
-      order = resolved.order;
       effectiveAlert =
-        alert.level === resolved.severity && alert.ruleId === resolved.matchedRuleId
+        alert.level === resolved.severity && alert.ruleId === resolved.ruleKey
           ? alert
           : {
               ...alert,
               level: resolved.severity as Severity,
-              ruleId: resolved.matchedRuleId,
+              ruleId: resolved.ruleKey,
             };
     }
 
@@ -446,23 +444,19 @@ export function filterAlerts(
       continue;
     }
 
-    entries.push({ alert: effectiveAlert, order });
+    filtered.push(effectiveAlert);
   }
 
-  // Sort by severity rank descending (CRITICAL -> WARNING -> INFO),
-  // then custom rule order ascending (when customized), then timestamp ascending
-  entries.sort((a, b) => {
-    const rankDiff = getSeverityRank(b.alert.level) - getSeverityRank(a.alert.level);
+  // Sort by severity rank descending (CRITICAL -> WARNING -> INFO), then timestamp ascending
+  filtered.sort((a, b) => {
+    const rankDiff = getSeverityRank(b.level) - getSeverityRank(a.level);
     if (rankDiff !== 0) return rankDiff;
-    if (customRulesActive && a.order !== b.order) return a.order - b.order;
-    return a.alert.timestamp.localeCompare(b.alert.timestamp);
+    return a.timestamp.localeCompare(b.timestamp);
   });
 
-  const result = entries.map(e => e.alert);
-
   return {
-    alerts: result,
-    kept: result.length,
+    alerts: filtered,
+    kept: filtered.length,
     below_severity,
     ignored_initial,
     ignored_by_rule,

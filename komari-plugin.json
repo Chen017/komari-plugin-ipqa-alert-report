@@ -2,16 +2,14 @@
   "$schema": "https://komari-monitor.github.io/plugin-sdk/komari-plugin.schema.json",
   "name": {
     "zh-CN": "IPQA 告警报告",
-    "zh_CN": "IPQA 告警报告",
     "en": "IPQA Alert Report"
   },
   "short": "ipqa-alert-report",
   "description": {
     "zh-CN": "将服务器 IP Quality 的流媒体/AI 解锁情况、风控评分变动等直接汇总并同步到 Komari 支持的通知渠道。本项目基于开源项目 IP-Quality-Archive，必须在被监控 VPS 安装该项目方可使用；强烈推荐搭配 Komari Emerald Insights 主题以在前端查阅完整图表与历史档案。",
-    "zh_CN": "将服务器 IP Quality 的流媒体/AI 解锁情况、风控评分变动等直接汇总并同步到 Komari 支持的通知渠道。本项目基于开源项目 IP-Quality-Archive，必须在被监控 VPS 安装该项目方可使用；强烈推荐搭配 Komari Emerald Insights 主题以在前端查阅完整图表与历史档案。",
     "en": "Syncs server IP Quality streaming/AI unlock status and risk score changes directly to Komari-supported notification channels. Built upon the open-source project IP-Quality-Archive (required on monitored VPS nodes); strongly recommended to pair with Komari Emerald Insights theme for rich frontend dashboards and historical archives."
   },
-  "version": "0.3.0",
+  "version": "0.3.1",
   "komari": ">=1.4.3",
   "entry": "script.js",
   "icon": "assets/icon.svg",
@@ -29,16 +27,21 @@
       {
         "name": {
           "zh-CN": "<div style=\"margin: 0 0 12px 0; padding: 12px 16px; background: rgba(239, 68, 68, 0.08); border-left: 4px solid #dc2626; border-radius: 4px;\"><div style=\"color: #dc2626; font-weight: 700; font-size: 14px; margin-bottom: 6px;\">⚠️ 前置要求与强烈推荐搭配提示</div><div style=\"font-size: 13px; color: #475569; line-height: 1.6;\">• <b>VPS 前置要求</b>：本插件仅适用于被监控 VPS 已经安装并运行了 <a href=\"https://github.com/Chen017/IP-Quality-Archive\" target=\"_blank\" style=\"color: #dc2626; font-weight: 700; text-decoration: underline;\">IP-Quality-Archive</a> 的环境。若目标 VPS 尚未安装 IPQA，将无法同步历史归档及告警日志，请先前往安装。<br>• <b>强烈推荐搭配主题</b>：本插件主要负责后台数据归档同步与通知渠道告警；若需在前端直观查阅集群 IP 质量概览大盘、多引擎风控评分矩阵、流媒体/AI 解锁详情及逐日历史快照，<b>强烈推荐安装配套主题 <a href=\"https://github.com/Chen017/komari-theme-emerald-insights\" target=\"_blank\" style=\"color: #dc2626; font-weight: 700; text-decoration: underline;\">Komari Emerald Insights（翡翠洞察）</a></b>！<br>• <b>节点增删同步说明</b>：在 Komari 中删除或新增服务器时，插件与配套主题会自动实时联动并剔除已删除节点。如遇极端缓存或未及时更新，可在插件管理列表中点击<b>「重载插件」</b>立即强制全量刷新节点索引。<br>• <b>相关链接</b>：<a href=\"https://github.com/Chen017/IP-Quality-Archive\" target=\"_blank\" style=\"color: #2563eb; text-decoration: underline;\">IPQA 项目与安装指南</a> ｜ <a href=\"https://github.com/Chen017/komari-theme-emerald-insights\" target=\"_blank\" style=\"color: #2563eb; text-decoration: underline;\">Emerald Insights 翡翠洞察主题</a> ｜ <a href=\"https://github.com/Chen017/komari-emerald-suite\" target=\"_blank\" style=\"color: #2563eb; text-decoration: underline;\">Emerald 生态总览</a></div></div><div style=\"margin: 4px 0 12px 0; padding: 12px; background: rgba(59, 130, 246, 0.08); border: 1px solid rgba(59, 130, 246, 0.2); border-radius: 8px;\"><div style=\"font-weight: 600; font-size: 14px; margin-bottom: 4px; color: #1d4ed8;\">🧪 手动测试运行</div><div style=\"font-size: 13px; color: #64748b; margin-bottom: 10px;\">读取已同步的 IPQA 归档语义变化，并合并 alerts.log 补充告警，按当前告警规则生成汇总报告。</div><button type=\"button\" id=\"ipqa-quick-test-btn\" style=\"padding: 7px 16px; background-color: #2563eb; color: #ffffff; border: none; border-radius: 6px; font-weight: 500; font-size: 13px; cursor: pointer; transition: all 0.2s;\" onclick=\"(function(btn){ const tip = document.getElementById('ipqa-quick-test-tip'); btn.disabled=true; btn.style.opacity='0.7'; btn.innerText='⏳ 正在获取VPS日志...'; if(tip){ tip.style.color='#2563eb'; tip.innerText='正在向节点下发任务，请稍候（约需 5-15 秒）...'; } fetch('/api/plugin/ipqa-alert-report/test', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ window: 'today_now' }) }).then(async res => { const data = await res.json().catch(() => ({})); btn.disabled=false; btn.style.opacity='1'; btn.innerText='⚡ 立即测试运行'; if (res.ok && data.success) { if(tip){ tip.style.color='#16a34a'; tip.innerText='✅ ' + (data.message || '测试完成'); } } else { if(tip){ tip.style.color='#dc2626'; tip.innerText='❌ ' + (data.message || data.error || '测试失败'); } } }).catch(err => { btn.disabled=false; btn.style.opacity='1'; btn.innerText='⚡ 立即测试运行'; if(tip){ tip.style.color='#dc2626'; tip.innerText='❌ 请求失败: ' + err.message; } }); })(this)\">⚡ 立即测试运行</button><div id=\"ipqa-quick-test-tip\" style=\"margin-top: 8px; font-size: 13px; font-weight: 500;\"></div></div>",
-          "zh_CN": "<div style=\"margin: 0 0 12px 0; padding: 12px 16px; background: rgba(239, 68, 68, 0.08); border-left: 4px solid #dc2626; border-radius: 4px;\"><div style=\"color: #dc2626; font-weight: 700; font-size: 14px; margin-bottom: 6px;\">⚠️ 前置要求与强烈推荐搭配提示</div><div style=\"font-size: 13px; color: #475569; line-height: 1.6;\">• <b>VPS 前置要求</b>：本插件仅适用于被监控 VPS 已经安装并运行了 <a href=\"https://github.com/Chen017/IP-Quality-Archive\" target=\"_blank\" style=\"color: #dc2626; font-weight: 700; text-decoration: underline;\">IP-Quality-Archive</a> 的环境。若目标 VPS 尚未安装 IPQA，将无法同步历史归档及告警日志，请先前往安装。<br>• <b>强烈推荐搭配主题</b>：本插件主要负责后台数据归档同步与通知渠道告警；若需在前端直观查阅集群 IP 质量概览大盘、多引擎风控评分矩阵、流媒体/AI 解锁详情及逐日历史快照，<b>强烈推荐安装配套主题 <a href=\"https://github.com/Chen017/komari-theme-emerald-insights\" target=\"_blank\" style=\"color: #dc2626; font-weight: 700; text-decoration: underline;\">Komari Emerald Insights（翡翠洞察）</a></b>！<br>• <b>节点增删同步说明</b>：在 Komari 中删除或新增服务器时，插件与配套主题会自动实时联动并剔除已删除节点。如遇极端缓存或未及时更新，可在插件管理列表中点击<b>「重载插件」</b>立即强制全量刷新节点索引。<br>• <b>相关链接</b>：<a href=\"https://github.com/Chen017/IP-Quality-Archive\" target=\"_blank\" style=\"color: #2563eb; text-decoration: underline;\">IPQA 项目与安装指南</a> ｜ <a href=\"https://github.com/Chen017/komari-theme-emerald-insights\" target=\"_blank\" style=\"color: #2563eb; text-decoration: underline;\">Emerald Insights 翡翠洞察主题</a> ｜ <a href=\"https://github.com/Chen017/komari-emerald-suite\" target=\"_blank\" style=\"color: #2563eb; text-decoration: underline;\">Emerald 生态总览</a></div></div><div style=\"margin: 4px 0 12px 0; padding: 12px; background: rgba(59, 130, 246, 0.08); border: 1px solid rgba(59, 130, 246, 0.2); border-radius: 8px;\"><div style=\"font-weight: 600; font-size: 14px; margin-bottom: 4px; color: #1d4ed8;\">🧪 手动测试运行</div><div style=\"font-size: 13px; color: #64748b; margin-bottom: 10px;\">读取已同步的 IPQA 归档语义变化，并合并 alerts.log 补充告警，按当前告警规则生成汇总报告。</div><button type=\"button\" id=\"ipqa-quick-test-btn\" style=\"padding: 7px 16px; background-color: #2563eb; color: #ffffff; border: none; border-radius: 6px; font-weight: 500; font-size: 13px; cursor: pointer; transition: all 0.2s;\" onclick=\"(function(btn){ const tip = document.getElementById('ipqa-quick-test-tip'); btn.disabled=true; btn.style.opacity='0.7'; btn.innerText='⏳ 正在获取VPS日志...'; if(tip){ tip.style.color='#2563eb'; tip.innerText='正在向节点下发任务，请稍候（约需 5-15 秒）...'; } fetch('/api/plugin/ipqa-alert-report/test', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ window: 'today_now' }) }).then(async res => { const data = await res.json().catch(() => ({})); btn.disabled=false; btn.style.opacity='1'; btn.innerText='⚡ 立即测试运行'; if (res.ok && data.success) { if(tip){ tip.style.color='#16a34a'; tip.innerText='✅ ' + (data.message || '测试完成'); } } else { if(tip){ tip.style.color='#dc2626'; tip.innerText='❌ ' + (data.message || data.error || '测试失败'); } } }).catch(err => { btn.disabled=false; btn.style.opacity='1'; btn.innerText='⚡ 立即测试运行'; if(tip){ tip.style.color='#dc2626'; tip.innerText='❌ 请求失败: ' + err.message; } }); })(this)\">⚡ 立即测试运行</button><div id=\"ipqa-quick-test-tip\" style=\"margin-top: 8px; font-size: 13px; font-weight: 500;\"></div></div>",
           "en": "<div style=\"margin: 0 0 12px 0; padding: 12px 16px; background: rgba(239, 68, 68, 0.08); border-left: 4px solid #dc2626; border-radius: 4px;\"><div style=\"color: #dc2626; font-weight: 700; font-size: 14px; margin-bottom: 6px;\">⚠️ Prerequisites & Strongly Recommended Theme</div><div style=\"font-size: 13px; color: #475569; line-height: 1.6;\">• <b>VPS Prerequisite</b>: This plugin ONLY works for VPS nodes where <a href=\"https://github.com/Chen017/IP-Quality-Archive\" target=\"_blank\" style=\"color: #dc2626; font-weight: 700; text-decoration: underline;\">IP-Quality-Archive</a> is installed. If target VPS nodes do not have IPQA installed, no archive or alert logs can be collected. Please install it first.<br>• <b>Strongly Recommended Theme</b>: This plugin synchronizes backend archives and sends channel notifications. To visually inspect fleet IP quality overview, multi-engine risk score matrix, streaming/AI unlocks, and historical archive snapshots in the web UI, it is <b>strongly recommended to install the companion theme <a href=\"https://github.com/Chen017/komari-theme-emerald-insights\" target=\"_blank\" style=\"color: #dc2626; font-weight: 700; text-decoration: underline;\">Komari Emerald Insights</a></b>!<br>• <b>Server Sync & Pruning</b>: When adding or deleting servers in Komari, the plugin and companion theme automatically synchronize live node states and prune deleted cards. If any cache persists, simply click <b>Reload Plugin</b> in Plugin Management to force a full re-index.<br>• <b>Links</b>: <a href=\"https://github.com/Chen017/IP-Quality-Archive\" target=\"_blank\" style=\"color: #2563eb; text-decoration: underline;\">IPQA Repo & Installation</a> | <a href=\"https://github.com/Chen017/komari-theme-emerald-insights\" target=\"_blank\" style=\"color: #2563eb; text-decoration: underline;\">Emerald Insights Theme</a> | <a href=\"https://github.com/Chen017/komari-emerald-suite\" target=\"_blank\" style=\"color: #2563eb; text-decoration: underline;\">Emerald Suite Overview</a></div></div><div style=\"margin: 4px 0 12px 0; padding: 12px; background: rgba(59, 130, 246, 0.08); border: 1px solid rgba(59, 130, 246, 0.2); border-radius: 8px;\"><div style=\"font-weight: 600; font-size: 14px; margin-bottom: 4px; color: #1d4ed8;\">🧪 Manual Test Run</div><div style=\"font-size: 13px; color: #64748b; margin-bottom: 10px;\">Reads already-synced IPQA archive semantic changes, merges alerts.log supplemental events, and generates aggregated reports according to alert rules.</div><button type=\"button\" id=\"ipqa-quick-test-btn\" style=\"padding: 7px 16px; background-color: #2563eb; color: #ffffff; border: none; border-radius: 6px; font-weight: 500; font-size: 13px; cursor: pointer; transition: all 0.2s;\" onclick=\"(function(btn){ const tip = document.getElementById('ipqa-quick-test-tip'); btn.disabled=true; btn.style.opacity='0.7'; btn.innerText='⏳ Fetching logs...'; if(tip){ tip.style.color='#2563eb'; tip.innerText='Running remote tasks, please wait (approx. 5-15s)...'; } fetch('/api/plugin/ipqa-alert-report/test', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ window: 'today_now' }) }).then(async res => { const data = await res.json().catch(() => ({})); btn.disabled=false; btn.style.opacity='1'; btn.innerText='⚡ Run Test Now'; if (res.ok && data.success) { if(tip){ tip.style.color='#16a34a'; tip.innerText='✅ ' + (data.message || 'Test finished'); } } else { if(tip){ tip.style.color='#dc2626'; tip.innerText='❌ ' + (data.message || data.error || 'Test failed'); } } }).catch(err => { btn.disabled=false; btn.style.opacity='1'; btn.innerText='⚡ Run Test Now'; if(tip){ tip.style.color='#dc2626'; tip.innerText='❌ Request error: ' + err.message; } }); })(this)\">⚡ Run Test Now</button><div id=\"ipqa-quick-test-tip\" style=\"margin-top: 8px; font-size: 13px; font-weight: 500;\"></div></div>"
         },
         "type": "textbox"
       },
       {
+        "name": {
+          "zh-CN": "基础监控与通知设置",
+          "en": "Basic Monitoring & Notification"
+        },
+        "type": "title"
+      },
+      {
         "key": "enabled",
         "name": {
           "zh-CN": "启用 IPQA 告警报告",
-          "zh_CN": "启用 IPQA 告警报告",
           "en": "Enable IPQA alert report"
         },
         "type": "switch",
@@ -48,7 +51,6 @@
         "key": "all_nodes",
         "name": {
           "zh-CN": "为全部节点启用",
-          "zh_CN": "为全部节点启用",
           "en": "Enable for all nodes"
         },
         "type": "switch",
@@ -59,7 +61,6 @@
         "key": "nodes",
         "name": {
           "zh-CN": "选择节点",
-          "zh_CN": "选择节点",
           "en": "Select nodes"
         },
         "type": "nodes",
@@ -69,7 +70,6 @@
       {
         "name": {
           "zh-CN": "固定每天北京时间 07:00 汇总当天 00:00–07:00 的 IPQA 告警。IPQA 应已在北京时间 04:00 完成自动检测。",
-          "zh_CN": "固定每天北京时间 07:00 汇总当天 00:00–07:00 的 IPQA 告警。IPQA 应已在北京时间 04:00 完成自动检测。",
           "en": "Runs daily at 07:00 Asia/Shanghai and summarizes IPQA alerts from 00:00 to 07:00. IPQA is expected to finish its scheduled check at 04:00 Asia/Shanghai."
         },
         "type": "textbox"
@@ -78,38 +78,269 @@
         "key": "sync_archives",
         "name": {
           "zh-CN": "同步 IPQA 历史归档",
-          "zh_CN": "同步 IPQA 历史归档",
           "en": "Sync IPQA archives"
         },
         "type": "switch",
         "default": true,
-        "help": "自动同步 IPQA 历史归档，供 Emerald Insights 展示，并作为 Telegram 语义变化告警的主要数据来源。关闭后 Telegram 回退为 alerts.log-only 模式。"
+        "help": "自动同步 IPQA 历史归档，供 Emerald Insights 展示，并作为通知语义变化告警的主要数据来源。关闭后回退为 alerts.log-only 模式。"
       },
       {
         "key": "min_severity",
         "name": {
           "zh-CN": "最低通知等级",
-          "zh_CN": "最低通知等级",
           "en": "Minimum severity"
         },
         "type": "select",
         "default": "INFO",
         "options": "INFO,WARNING,CRITICAL",
-        "help": "最低通知严重等级：INFO 包含所有级别；WARNING 仅通知警告和严重；CRITICAL 仅通知严重告警。"
+        "help": "最低通知与前端变更展示等级：INFO 包含所有级别；WARNING 仅包含警告和严重；CRITICAL 仅包含严重告警。"
       },
       {
         "name": {
-          "zh-CN": "<div id=\"ipqa-sev-zh\" data-ipqa-sev-editor=\"1\" data-lang=\"zh\" style=\"margin: 6px 0 12px 0; padding: 14px; background: rgba(148, 163, 184, 0.08); border: 1px solid rgba(148, 163, 184, 0.28); border-radius: 10px;\"><img src=\"data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7\" alt=\"\" style=\"display:none;\" onload=\"(function(el){if(!el)return;if(window.__ipqaInitSeverityEditor){window.__ipqaInitSeverityEditor(el);return;}if(document.getElementById('ipqa-sev-ui-script'))return;var s=document.createElement('script');s.id='ipqa-sev-ui-script';s.src='/api/plugin/ipqa-alert-report/severity-rules-ui.js';document.head.appendChild(s);})(this.parentElement);\" /><div style=\"display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:6px;\"><div style=\"font-weight:700;font-size:14px;\">🎛️ 自定义通知等级与排序</div><div style=\"display:flex;gap:6px;flex-wrap:wrap;\"><button type=\"button\" data-role=\"reload-btn\" style=\"padding:5px 10px;font-size:12px;border-radius:6px;border:1px solid rgba(148,163,184,0.4);background:transparent;color:inherit;cursor:pointer;\">↻ 刷新</button><button type=\"button\" data-role=\"reset-btn\" style=\"padding:5px 10px;font-size:12px;border-radius:6px;border:1px solid rgba(239,68,68,0.4);background:rgba(239,68,68,0.08);color:#dc2626;cursor:pointer;\">↺ 恢复默认</button><button type=\"button\" data-role=\"save-btn\" style=\"padding:5px 14px;font-size:12px;border-radius:6px;border:none;background:#2563eb;color:#ffffff;font-weight:600;cursor:pointer;\">💾 保存规则</button></div></div><div style=\"font-size:12px;color:#64748b;line-height:1.5;margin-bottom:10px;\">拖拽规则卡片到对应等级分组，或使用 ↑/↓ 与下拉框调整等级和展示顺序。保存后立即对通知推送、已同步历史归档及 Emerald Insights 前端标签生效（且优先于 VPS 原始 alerts.log 等级）。</div><div style=\"display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:10px;padding:8px 10px;border-radius:8px;background:rgba(139,92,246,0.06);border:1px solid rgba(139,92,246,0.22);\"><span style=\"font-size:12px;font-weight:600;color:#7c3aed;\">+ 指定服务规则：</span><input type=\"text\" data-role=\"svc-input\" list=\"ipqa-sev-zh-svcs\" placeholder=\"例如 Netflix, ChatGPT\" style=\"padding:4px 8px;font-size:12px;border-radius:6px;border:1px solid rgba(148,163,184,0.4);background:transparent;color:inherit;width:145px;\" /><datalist id=\"ipqa-sev-zh-svcs\" data-role=\"svc-list\"></datalist><select data-role=\"kind-sel\" style=\"padding:4px 6px;font-size:12px;border-radius:6px;border:1px solid rgba(148,163,184,0.4);background:transparent;color:inherit;\"><option value=\"limited\">解锁降级（仅自制 / 受限）</option><option value=\"blocked\">解锁失败 / 屏蔽</option><option value=\"any_downgrade\">解锁降级（全部）</option><option value=\"region\">解锁地区变动</option><option value=\"improved\">解锁恢复 / 提升</option></select><select data-role=\"tier-sel\" style=\"padding:4px 6px;font-size:12px;border-radius:6px;border:1px solid rgba(148,163,184,0.4);background:transparent;color:inherit;\"><option value=\"WARNING\" selected>🟠 WARNING</option><option value=\"INFO\">🔵 INFO</option><option value=\"IGNORE\">⚪ IGNORE</option><option value=\"CRITICAL\">🔴 CRITICAL</option></select><button type=\"button\" data-role=\"add-btn\" style=\"padding:4px 10px;font-size:12px;border-radius:6px;border:none;background:#7c3aed;color:#ffffff;font-weight:600;cursor:pointer;\">+ 添加</button></div><div data-role=\"board\" style=\"display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:10px;\"></div><div data-role=\"tip\" style=\"margin-top:8px;font-size:12px;font-weight:500;\"></div></div>",
-          "zh_CN": "<div id=\"ipqa-sev-zh\" data-ipqa-sev-editor=\"1\" data-lang=\"zh\" style=\"margin: 6px 0 12px 0; padding: 14px; background: rgba(148, 163, 184, 0.08); border: 1px solid rgba(148, 163, 184, 0.28); border-radius: 10px;\"><img src=\"data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7\" alt=\"\" style=\"display:none;\" onload=\"(function(el){if(!el)return;if(window.__ipqaInitSeverityEditor){window.__ipqaInitSeverityEditor(el);return;}if(document.getElementById('ipqa-sev-ui-script'))return;var s=document.createElement('script');s.id='ipqa-sev-ui-script';s.src='/api/plugin/ipqa-alert-report/severity-rules-ui.js';document.head.appendChild(s);})(this.parentElement);\" /><div style=\"display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:6px;\"><div style=\"font-weight:700;font-size:14px;\">🎛️ 自定义通知等级与排序</div><div style=\"display:flex;gap:6px;flex-wrap:wrap;\"><button type=\"button\" data-role=\"reload-btn\" style=\"padding:5px 10px;font-size:12px;border-radius:6px;border:1px solid rgba(148,163,184,0.4);background:transparent;color:inherit;cursor:pointer;\">↻ 刷新</button><button type=\"button\" data-role=\"reset-btn\" style=\"padding:5px 10px;font-size:12px;border-radius:6px;border:1px solid rgba(239,68,68,0.4);background:rgba(239,68,68,0.08);color:#dc2626;cursor:pointer;\">↺ 恢复默认</button><button type=\"button\" data-role=\"save-btn\" style=\"padding:5px 14px;font-size:12px;border-radius:6px;border:none;background:#2563eb;color:#ffffff;font-weight:600;cursor:pointer;\">💾 保存规则</button></div></div><div style=\"font-size:12px;color:#64748b;line-height:1.5;margin-bottom:10px;\">拖拽规则卡片到对应等级分组，或使用 ↑/↓ 与下拉框调整等级和展示顺序。保存后立即对通知推送、已同步历史归档及 Emerald Insights 前端标签生效（且优先于 VPS 原始 alerts.log 等级）。</div><div style=\"display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:10px;padding:8px 10px;border-radius:8px;background:rgba(139,92,246,0.06);border:1px solid rgba(139,92,246,0.22);\"><span style=\"font-size:12px;font-weight:600;color:#7c3aed;\">+ 指定服务规则：</span><input type=\"text\" data-role=\"svc-input\" list=\"ipqa-sev-zh-svcs\" placeholder=\"例如 Netflix, ChatGPT\" style=\"padding:4px 8px;font-size:12px;border-radius:6px;border:1px solid rgba(148,163,184,0.4);background:transparent;color:inherit;width:145px;\" /><datalist id=\"ipqa-sev-zh-svcs\" data-role=\"svc-list\"></datalist><select data-role=\"kind-sel\" style=\"padding:4px 6px;font-size:12px;border-radius:6px;border:1px solid rgba(148,163,184,0.4);background:transparent;color:inherit;\"><option value=\"limited\">解锁降级（仅自制 / 受限）</option><option value=\"blocked\">解锁失败 / 屏蔽</option><option value=\"any_downgrade\">解锁降级（全部）</option><option value=\"region\">解锁地区变动</option><option value=\"improved\">解锁恢复 / 提升</option></select><select data-role=\"tier-sel\" style=\"padding:4px 6px;font-size:12px;border-radius:6px;border:1px solid rgba(148,163,184,0.4);background:transparent;color:inherit;\"><option value=\"WARNING\" selected>🟠 WARNING</option><option value=\"INFO\">🔵 INFO</option><option value=\"IGNORE\">⚪ IGNORE</option><option value=\"CRITICAL\">🔴 CRITICAL</option></select><button type=\"button\" data-role=\"add-btn\" style=\"padding:4px 10px;font-size:12px;border-radius:6px;border:none;background:#7c3aed;color:#ffffff;font-weight:600;cursor:pointer;\">+ 添加</button></div><div data-role=\"board\" style=\"display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:10px;\"></div><div data-role=\"tip\" style=\"margin-top:8px;font-size:12px;font-weight:500;\"></div></div>",
-          "en": "<div id=\"ipqa-sev-en\" data-ipqa-sev-editor=\"1\" data-lang=\"en\" style=\"margin: 6px 0 12px 0; padding: 14px; background: rgba(148, 163, 184, 0.08); border: 1px solid rgba(148, 163, 184, 0.28); border-radius: 10px;\"><img src=\"data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7\" alt=\"\" style=\"display:none;\" onload=\"(function(el){if(!el)return;if(window.__ipqaInitSeverityEditor){window.__ipqaInitSeverityEditor(el);return;}if(document.getElementById('ipqa-sev-ui-script'))return;var s=document.createElement('script');s.id='ipqa-sev-ui-script';s.src='/api/plugin/ipqa-alert-report/severity-rules-ui.js';document.head.appendChild(s);})(this.parentElement);\" /><div style=\"display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:6px;\"><div style=\"font-weight:700;font-size:14px;\">🎛️ Custom Alert Severity & Ordering</div><div style=\"display:flex;gap:6px;flex-wrap:wrap;\"><button type=\"button\" data-role=\"reload-btn\" style=\"padding:5px 10px;font-size:12px;border-radius:6px;border:1px solid rgba(148,163,184,0.4);background:transparent;color:inherit;cursor:pointer;\">↻ Reload</button><button type=\"button\" data-role=\"reset-btn\" style=\"padding:5px 10px;font-size:12px;border-radius:6px;border:1px solid rgba(239,68,68,0.4);background:rgba(239,68,68,0.08);color:#dc2626;cursor:pointer;\">↺ Reset Defaults</button><button type=\"button\" data-role=\"save-btn\" style=\"padding:5px 14px;font-size:12px;border-radius:6px;border:none;background:#2563eb;color:#ffffff;font-weight:600;cursor:pointer;\">💾 Save Rules</button></div></div><div style=\"font-size:12px;color:#64748b;line-height:1.5;margin-bottom:10px;\">Drag rules across tiers or use ↑/↓ and dropdowns to adjust severity & display priority. Changes apply immediately to notifications, historical archive feeds, and Emerald Insights badges (and take precedence over raw alerts.log levels).</div><div style=\"display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:10px;padding:8px 10px;border-radius:8px;background:rgba(139,92,246,0.06);border:1px solid rgba(139,92,246,0.22);\"><span style=\"font-size:12px;font-weight:600;color:#7c3aed;\">+ Service Override:</span><input type=\"text\" data-role=\"svc-input\" list=\"ipqa-sev-en-svcs\" placeholder=\"e.g. Netflix, ChatGPT\" style=\"padding:4px 8px;font-size:12px;border-radius:6px;border:1px solid rgba(148,163,184,0.4);background:transparent;color:inherit;width:145px;\" /><datalist id=\"ipqa-sev-en-svcs\" data-role=\"svc-list\"></datalist><select data-role=\"kind-sel\" style=\"padding:4px 6px;font-size:12px;border-radius:6px;border:1px solid rgba(148,163,184,0.4);background:transparent;color:inherit;\"><option value=\"limited\">Downgraded (Originals/Limited)</option><option value=\"blocked\">Failed / Blocked</option><option value=\"any_downgrade\">Any Downgrade (All)</option><option value=\"region\">Region Changed</option><option value=\"improved\">Improved / Restored</option></select><select data-role=\"tier-sel\" style=\"padding:4px 6px;font-size:12px;border-radius:6px;border:1px solid rgba(148,163,184,0.4);background:transparent;color:inherit;\"><option value=\"WARNING\" selected>🟠 WARNING</option><option value=\"INFO\">🔵 INFO</option><option value=\"IGNORE\">⚪ IGNORE</option><option value=\"CRITICAL\">🔴 CRITICAL</option></select><button type=\"button\" data-role=\"add-btn\" style=\"padding:4px 10px;font-size:12px;border-radius:6px;border:none;background:#7c3aed;color:#ffffff;font-weight:600;cursor:pointer;\">+ Add</button></div><div data-role=\"board\" style=\"display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:10px;\"></div><div data-role=\"tip\" style=\"margin-top:8px;font-size:12px;font-weight:500;\"></div></div>"
+          "zh-CN": "流媒体与 AI 解锁等级（IPQA 7 项检测）",
+          "en": "Streaming & AI Unlock Severity (7 IPQA Services)"
         },
-        "type": "textbox"
+        "type": "title"
+      },
+      {
+        "key": "sev_netflix_limited",
+        "name": {
+          "zh-CN": "Netflix 解锁降级（解锁 → 仅自制/受限）",
+          "en": "Netflix downgraded (unlocked -> originals only)"
+        },
+        "type": "select",
+        "default": "CRITICAL",
+        "options": "CRITICAL,WARNING,INFO,IGNORE",
+        "help": "选择 IGNORE 将完全隐藏该事件；修改后对通知推送、已同步历史归档和 Emerald Insights 立即生效，且优先于 alerts.log 原始等级。"
+      },
+      {
+        "key": "sev_netflix_blocked",
+        "name": {
+          "zh-CN": "Netflix 解锁失败 / 屏蔽",
+          "en": "Netflix unlock failed / blocked"
+        },
+        "type": "select",
+        "default": "CRITICAL",
+        "options": "CRITICAL,WARNING,INFO,IGNORE"
+      },
+      {
+        "key": "sev_disneyplus",
+        "name": {
+          "zh-CN": "Disney+ 解锁降级 / 失败",
+          "en": "Disney+ downgraded / blocked"
+        },
+        "type": "select",
+        "default": "CRITICAL",
+        "options": "CRITICAL,WARNING,INFO,IGNORE"
+      },
+      {
+        "key": "sev_youtube",
+        "name": {
+          "zh-CN": "YouTube 解锁降级 / 失败",
+          "en": "YouTube downgraded / blocked"
+        },
+        "type": "select",
+        "default": "CRITICAL",
+        "options": "CRITICAL,WARNING,INFO,IGNORE"
+      },
+      {
+        "key": "sev_tiktok",
+        "name": {
+          "zh-CN": "TikTok 解锁降级 / 失败",
+          "en": "TikTok downgraded / blocked"
+        },
+        "type": "select",
+        "default": "CRITICAL",
+        "options": "CRITICAL,WARNING,INFO,IGNORE"
+      },
+      {
+        "key": "sev_amazonpv",
+        "name": {
+          "zh-CN": "AmazonPV 解锁降级 / 失败",
+          "en": "AmazonPV downgraded / blocked"
+        },
+        "type": "select",
+        "default": "CRITICAL",
+        "options": "CRITICAL,WARNING,INFO,IGNORE"
+      },
+      {
+        "key": "sev_reddit",
+        "name": {
+          "zh-CN": "Reddit 解锁降级 / 失败",
+          "en": "Reddit downgraded / blocked"
+        },
+        "type": "select",
+        "default": "CRITICAL",
+        "options": "CRITICAL,WARNING,INFO,IGNORE"
+      },
+      {
+        "key": "sev_chatgpt",
+        "name": {
+          "zh-CN": "ChatGPT 解锁降级 / 失败",
+          "en": "ChatGPT downgraded / blocked"
+        },
+        "type": "select",
+        "default": "CRITICAL",
+        "options": "CRITICAL,WARNING,INFO,IGNORE"
+      },
+      {
+        "key": "sev_media_region",
+        "name": {
+          "zh-CN": "流媒体 / AI 解锁地区变动",
+          "en": "Streaming / AI unlock region changed"
+        },
+        "type": "select",
+        "default": "WARNING",
+        "options": "CRITICAL,WARNING,INFO,IGNORE"
+      },
+      {
+        "key": "sev_media_improved",
+        "name": {
+          "zh-CN": "流媒体 / AI 解锁恢复或提升",
+          "en": "Streaming / AI unlock improved"
+        },
+        "type": "select",
+        "default": "INFO",
+        "options": "CRITICAL,WARNING,INFO,IGNORE"
+      },
+      {
+        "name": {
+          "zh-CN": "IP 身份、风控评分与其他事件等级",
+          "en": "IP Identity, Risk Score & Other Event Severity"
+        },
+        "type": "title"
+      },
+      {
+        "key": "sev_identity_ip",
+        "name": {
+          "zh-CN": "IP 地址变更",
+          "en": "IP address changed"
+        },
+        "type": "select",
+        "default": "CRITICAL",
+        "options": "CRITICAL,WARNING,INFO,IGNORE"
+      },
+      {
+        "key": "sev_score_critical",
+        "name": {
+          "zh-CN": "风控等级跃升至严重 / 大幅恶化",
+          "en": "Risk score jumped to critical / major deterioration"
+        },
+        "type": "select",
+        "default": "CRITICAL",
+        "options": "CRITICAL,WARNING,INFO,IGNORE"
+      },
+      {
+        "key": "sev_identity_meta",
+        "name": {
+          "zh-CN": "ASN / 地区 / ISP 等身份变更",
+          "en": "ASN / region / ISP metadata changed"
+        },
+        "type": "select",
+        "default": "WARNING",
+        "options": "CRITICAL,WARNING,INFO,IGNORE"
+      },
+      {
+        "key": "sev_type_change",
+        "name": {
+          "zh-CN": "IP 类型变更（原生/广播/使用类型）",
+          "en": "IP type changed"
+        },
+        "type": "select",
+        "default": "WARNING",
+        "options": "CRITICAL,WARNING,INFO,IGNORE"
+      },
+      {
+        "key": "sev_score_increase",
+        "name": {
+          "zh-CN": "风控评分 / 等级上升",
+          "en": "Risk score / level increased"
+        },
+        "type": "select",
+        "default": "WARNING",
+        "options": "CRITICAL,WARNING,INFO,IGNORE"
+      },
+      {
+        "key": "sev_factor_added",
+        "name": {
+          "zh-CN": "新增风险因子标记",
+          "en": "Risk factor flag added"
+        },
+        "type": "select",
+        "default": "WARNING",
+        "options": "CRITICAL,WARNING,INFO,IGNORE"
+      },
+      {
+        "key": "sev_dnsbl_increase",
+        "name": {
+          "zh-CN": "DNS 黑名单拦截数增加",
+          "en": "DNSBL blacklist count increased"
+        },
+        "type": "select",
+        "default": "WARNING",
+        "options": "CRITICAL,WARNING,INFO,IGNORE"
+      },
+      {
+        "key": "sev_expected_region",
+        "name": {
+          "zh-CN": "预期地区不符（alerts.log）",
+          "en": "Expected region mismatch (alerts.log)"
+        },
+        "type": "select",
+        "default": "WARNING",
+        "options": "CRITICAL,WARNING,INFO,IGNORE"
+      },
+      {
+        "key": "sev_score_decrease",
+        "name": {
+          "zh-CN": "风控评分 / 等级下降（改善）",
+          "en": "Risk score / level decreased"
+        },
+        "type": "select",
+        "default": "INFO",
+        "options": "CRITICAL,WARNING,INFO,IGNORE"
+      },
+      {
+        "key": "sev_factor_cleared",
+        "name": {
+          "zh-CN": "风险因子标记解除",
+          "en": "Risk factor flag cleared"
+        },
+        "type": "select",
+        "default": "INFO",
+        "options": "CRITICAL,WARNING,INFO,IGNORE"
+      },
+      {
+        "key": "sev_dnsbl_decrease",
+        "name": {
+          "zh-CN": "DNS 黑名单拦截数下降",
+          "en": "DNSBL blacklist count decreased"
+        },
+        "type": "select",
+        "default": "INFO",
+        "options": "CRITICAL,WARNING,INFO,IGNORE"
+      },
+      {
+        "key": "sev_other",
+        "name": {
+          "zh-CN": "其他动态字段变动",
+          "en": "Other dynamic field changes"
+        },
+        "type": "select",
+        "default": "INFO",
+        "options": "CRITICAL,WARNING,INFO,IGNORE"
+      },
+      {
+        "name": {
+          "zh-CN": "过滤与通知模板",
+          "en": "Filtering & Notification Template"
+        },
+        "type": "title"
       },
       {
         "key": "ignore_initial_archive",
         "name": {
           "zh-CN": "忽略首次建档记录",
-          "zh_CN": "忽略首次建档记录",
           "en": "Ignore initial archive event"
         },
         "type": "switch",
@@ -120,7 +351,6 @@
         "key": "notify_collection_failures",
         "name": {
           "zh-CN": "采集失败时通知",
-          "zh_CN": "采集失败时通知",
           "en": "Notify on collection failures"
         },
         "type": "switch",
@@ -131,7 +361,6 @@
         "key": "template",
         "name": {
           "zh-CN": "通知模板",
-          "zh_CN": "通知模板",
           "en": "Notification template"
         },
         "type": "richtext",
